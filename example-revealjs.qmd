@@ -1,0 +1,49 @@
+---
+title: "Stlite reveal.js example"
+format: revealjs
+filters:
+  - stlite
+stlite:
+  preload-ahead: 1
+  keep-behind: 0
+---
+
+## No app here
+
+The app on the next slide has already started loading in the background.
+
+Open the browser's task manager (Chrome: `Shift+Esc`) to watch apps start and stop as you move through the slides.
+
+## Radio
+
+```{stlite-python}
+import streamlit as st
+
+st.radio("Choose an option", ["A", "B", "C"])
+```
+
+## Slider (inside a fragment)
+
+::: {.fragment}
+
+```{stlite-python}
+import streamlit as st
+
+value = st.slider("Pick a number", 0, 10, 2)
+st.write(f"Chosen value: {value}")
+```
+
+:::
+
+## Text input
+
+```{stlite-python}
+import streamlit as st
+
+name = st.text_input("Your name", "Quarto")
+st.write(f"Hello, {name}!")
+```
+
+## No app here either
+
+The apps on the previous slides have been unloaded.
