@@ -44,7 +44,7 @@ st.title("Hello Quarto!")
 
 Each block becomes an iframe that runs the app on [share.stlite.net](https://share.stlite.net). Rendering needs `python` on the `PATH`, which the filter uses to URL-encode the app code.
 
-## Loading apps on demand
+## FORK - Loading apps on demand
 
 Every app runs its own copy of Pyodide and Streamlit, which takes roughly 150–300 MB of browser memory. So that a deck with many apps doesn't run them all at once, the extension decides when each app is loaded:
 

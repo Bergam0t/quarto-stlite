@@ -1,0 +1,693 @@
+---
+title: "Load stlite apps on demand in reveal.js decks"
+date: 2026-12-09
+format:
+  html:
+    embed-resources: true
+    toc: true
+    grid:
+      sidebar-width: 0px
+      body-width: 1050px
+    code-annotations: below
+    theme:
+      light: flatly
+      dark: darkly
+    respect-user-color-scheme: true
+    include-in-header:
+      text: |
+        <style>
+        body { --mermaid-fg-color--lightest: rgba(128,128,128,.08); --mermaid-fg-color--lighter: #adb5bd; }
+        body.quarto-dark { --mermaid-label-fg-color: #fff; --mermaid-edge-color: #adb5bd; }
+        body.quarto-dark :is(.edgeLabel, .edgeLabel p, .labelBkg) { background-color: var(--mermaid-label-bg-color) !important; }
+        .code-annotation-container-grid dd code:not(.sourceCode) { background-color: rgba(236,240,241,.65); }
+        body.quarto-dark .code-annotation-container-grid dd code:not(.sourceCode) { background-color: rgba(67,67,67,.65); }
+        </style>
+        <style>
+        div.sourceCode code > span:is(.kompreni-added, .kompreni-removed, .kompreni-changed) { display: inline-block; min-width: 100%; }
+        div.sourceCode code > span.kompreni-added { background: rgba(46,160,67,.18); }
+        div.sourceCode code > span.kompreni-removed { background: rgba(248,81,73,.18); }
+        div.sourceCode code > span.kompreni-changed { background: rgba(214,162,28,.24); }
+        div.sourceCode code > span:is(.kompreni-added, .kompreni-removed, .kompreni-changed)::after { position: absolute; left: 3em; top: 0; width: 1em; text-align: center; font-weight: bold; }
+        div.sourceCode code > span.kompreni-added::after { content: "+"; color: #2ea043; }
+        div.sourceCode code > span.kompreni-removed::after { content: "−"; color: #e5534b; }
+        div.sourceCode code > span.kompreni-changed::after { content: "~"; color: #c69026; }
+        </style>
+        <script>
+        document.addEventListener("DOMContentLoaded", () => {
+          for (const div of document.querySelectorAll("div.sourceCode:is([data-added], [data-removed], [data-changed])")) {
+            const kinds = {};
+            for (const kind of ["added", "removed", "changed"]) {
+              for (const part of (div.dataset[kind] || "").split(",").filter(p => p.trim())) {
+                const [a, b] = part.split("-").map(Number);
+                for (let n = a; n <= (b || a); n++) kinds[n] = kind;
+              }
+            }
+            for (const span of div.querySelectorAll("code > span[id]")) {
+              const kind = kinds[Number(span.id.split("-").pop())];
+              if (kind) span.classList.add("kompreni-" + kind);
+            }
+          }
+        });
+        </script>
+kompreni:
+  schema: 1
+  kind: walkthrough
+  summary: "stlite iframes no longer all boot on page load: the URL goes in data-stlite-src and stlite.js loads only the apps on or near the current reveal.js slide, configurable with stlite: lazy / preload-ahead / keep-behind."
+  source: session
+  base: 520f9b70a7354f04f327356fec0460448aaf716e
+  tip: 063ca2a69caa5f088161c8b189f808af97476d24
+  dirty: false
+  branch: main
+  commits: [063ca2a69caa5f088161c8b189f808af97476d24]
+  files: [_extensions/stlite/stlite.lua, _extensions/stlite/stlite.js, _extensions/stlite/_extension.yml, README.md, example-revealjs.qmd]
+  blobs: {_extensions/stlite/stlite.lua: 9eb7bfe65616e175ed0679152387023b588514cf, _extensions/stlite/stlite.js: cce1396b470c430f8d9283916abde3264719a575, _extensions/stlite/_extension.yml: fa24427d6e27af7f19680958fba2af0b3e4ada3f, README.md: faeb7f06422c6e5a34d2d3955836a380c9027a8c, example-revealjs.qmd: 6503d42ea186303ec0ef0a72fb48529040d594f5}
+  level: new-to-language
+  depth: deep
+  code: all
+  tests: "No automated tests exist. Manual: quarto render of example-revealjs.qmd with four option sets, and headless Chrome checks of which apps load on each slide; all as expected."
+  lessons:
+    - {kind: gotcha, topic: "reveal.js 5.1 lazy iframes", summary: "An iframe with data-src inside a fragment is only loaded when the fragment is shown, and is unloaded when you leave the slide."}
+    - {kind: gotcha, topic: "iframe-resizer 4.3", summary: "checkOrigin takes the allowed origin from each iframe's src at setup, so iframes that get their src later need an explicit checkOrigin list."}
+    - {kind: gotcha, topic: "Pandoc Lua filters (3.10)", summary: "Within one filter table, CodeBlock functions run before Meta, so options read from metadata need a separate, earlier filter pass."}
+    - {kind: pattern, topic: "lazy loading under a framework", summary: "Keep the real URL in your own data attribute that the framework ignores, so your loader decides when it becomes src."}
+    - {kind: technique, topic: "headless Chrome testing", summary: "Drive headless Chrome over the DevTools protocol with Node's built-in fetch and WebSocket to check browser behaviour without installing Playwright."}
+  snapshot: {tree: ef49a3428b41810d106a108ea8cb1da218544d0a, head: 520f9b70a7354f04f327356fec0460448aaf716e}
+---
+
+## Overview {#sec-overview}
+
+This extension turns each `{stlite-python}` code block in a Quarto document into an embedded [stlite](https://github.com/whitphx/stlite) app: Streamlit running entirely in the browser on Pyodide. Before this change every app started as soon as the page opened, so a reveal.js deck with several apps ran all of them at once. Now each app only runs while its slide is current or close to it, and the document's front matter sets how close.
+
+::: {.callout-note title="At a glance"}
+- **Scope:** commit `063ca2a` on branch `main` (tagged `v0.2.0`), on top of `520f9b7`.
+- **Main files:** `_extensions/stlite/stlite.lua` (render time) and `_extensions/stlite/stlite.js` (in the browser). Also `example-revealjs.qmd`, a new example deck, plus README and version updates.
+- **Level:** new to Lua and JavaScript, but an experienced programmer. Lua, JavaScript, Pandoc and reveal.js ideas are explained where they appear.
+- **Depth:** a full code tour of every changed line.
+- **After reading** you should be able to say which apps are running on any slide for given options, and know where to change the loading rules.
+:::
+
+## The problem {#sec-problem}
+
+Each stlite app is an iframe pointing at `share.stlite.net`, and each one boots its own Pyodide runtime, Streamlit and the app's packages in the browser. That is heavy: probably a few hundred MB per app *(inferred)*. A reveal.js deck keeps every slide in one HTML page, so a deck with several apps ran all of them from the moment it opened, for the whole session. Memory use in such a deck was reported as high *(stated)*. In a teaching deck with six apps, all six iframes had a plain `src` and so all six started on page load *(observed in the rendered HTML)*.
+
+Speaker view makes it worse. reveal.js's speaker view shows the current and upcoming slides by loading the whole deck again in two more iframes *(inferred, from how reveal.js's notes plugin works)*, and each copy started every app too.
+
+## Before {#sec-before}
+
+The running example throughout is `example-revealjs.qmd`, a five-slide deck plus its title slide. In reveal.js's flat slide order:
+
+| Index | Slide | App |
+|---|---|---|
+| 0 | Title | none |
+| 1 | No app here | none |
+| 2 | Radio | radio buttons |
+| 3 | Slider (inside a fragment) | slider, revealed as a fragment |
+| 4 | Text input | text box |
+| 5 | No app here either | none |
+
+At render time, the old filter wrote each block as `<iframe src="https://share.stlite.net/?embed=true#code=…" class="stlite">` (`_extensions/stlite/stlite.lua:17@520f9b7`). The browser starts loading an iframe as soon as it parses a `src`, so all three apps (slides 2, 3 and 4) began booting when the deck opened, even on the title slide. The old `stlite.js` did only one thing: on page load, it started iframe-resizer so that each iframe grows to fit its app (`_extensions/stlite/stlite.js:1-3@520f9b7`). Nothing ever stopped an app. With speaker view open, that was three apps in each of three copies of the deck.
+
+## Concepts used here {#sec-concepts}
+
+::: {.callout-tip title="Pandoc Lua filters"}
+Quarto converts documents with Pandoc, and an extension's `.lua` file is a Pandoc *filter*. The file returns a table that maps element types to functions: Pandoc walks the parsed document and calls `CodeBlock(el)` for each code block, `Meta(meta)` with the front matter, and so on. Whatever a function returns replaces the element. Here, the code block becomes a `pandoc.RawBlock("html", …)`, which is raw HTML passed straight through to the output (`_extensions/stlite/stlite.lua:83`). The filter can also return a *list* of such tables, and Pandoc then runs them as separate passes, in order (`_extensions/stlite/stlite.lua:88-91`). This change relies on that, because within one table `CodeBlock` runs before `Meta` (see @sec-decisions).
+:::
+
+::: {.callout-tip title="Lua in one screen"}
+Lua's single data structure is the *table*, which serves as both a dictionary (`config.lazy`, `meta["stlite"]`) and an array; arrays are 1-based. Variables are global unless declared `local`, so everything in this filter is `local`. Strings are joined with `..`, "not equal" is `~=`, and the absent value is `nil`. Only `nil` and `false` are falsy: `0` and `""` are true, unlike in Python. `obj:method(x)` is shorthand for `obj.method(obj, x)`, as in `s:lower()`. `string.gsub` returns *two* values, the new string and the number of replacements. Assigning to one variable keeps only the first (`_extensions/stlite/stlite.lua:62`), but passing it straight into a function call would pass both.
+:::
+
+::: {.callout-tip title="Lua patterns are not regular expressions"}
+`string.match` and `gsub` use Lua *patterns*: `%` is the escape character (not `\`), `%s` is whitespace, and `-` is a lazy quantifier. So `stlite%-python` matches a literal hyphen (`_extensions/stlite/stlite.lua:59`), and `%s+$` means "trailing whitespace" (`_extensions/stlite/stlite.lua:62`). There is no alternation (`a|b`).
+:::
+
+::: {.callout-tip title="A browser script that keeps to itself"}
+`stlite.js` is loaded as a classic `<script>`, so its top-level names would become globals shared with the rest of the page. Wrapping everything in `(function () { … })();`, an *immediately invoked function expression*, makes them local to that function (`_extensions/stlite/stlite.js:18`). `var` is scoped to the enclosing function, not the block. In the DOM, `el.getAttribute("src")` returns exactly what is in the HTML, or `null`, whereas the property `el.src` returns a resolved URL or `""`. The code uses attributes so that "no `src` at all" is easy to test (`_extensions/stlite/stlite.js:38`). `document.querySelectorAll` returns a `NodeList`, which has `forEach` but not `filter`. Hence `Array.prototype.filter.call(list, fn)` (`_extensions/stlite/stlite.js:27`), the classic way to borrow an array method for an array-like object.
+:::
+
+::: {.callout-tip title="The reveal.js API used here"}
+A Quarto revealjs page has a global `Reveal` object. `Reveal.getSlides()` returns every slide `<section>` in reading order, flattening vertical stacks, and `Reveal.getCurrentSlide()` returns the one on screen (`_extensions/stlite/stlite.js:54-55`). `Reveal.on("slidechanged", fn)` and `Reveal.on("ready", fn)` subscribe to events (`_extensions/stlite/stlite.js:82-84`). `isSpeakerNotes()`, `isPrintView()` and `isScrollView()` say which way the deck is being shown.
+:::
+
+## Code tour {#sec-tour}
+
+Blocks from files that already existed have a **Before** tab with the matching code at `520f9b7` and an **After** tab with the current code. The lines the change touched are tinted: yellow for changed, green for added, red for removed. Render time comes first (the Lua filter), then the browser (the script), following the order in which the code runs.
+
+### Reading the options {#sec-tour-options}
+
+Before converting any block, the filter now reads an optional `stlite:` key from the document's metadata (front matter or `_quarto.yml`) into a `config` table.
+
+::: {.panel-tabset}
+#### Before
+```{.lua .numberLines startFrom="1" changed="3" filename="_extensions/stlite/stlite.lua:1-3@520f9b7"}
+local stlite_sharing_url = "https://share.stlite.net/"
+
+function CodeBlock(el) -- <1>
+```
+1. The old filter had no options. A global function named `CodeBlock` was enough for Pandoc to find it, and is replaced by the local `code_block` in @sec-tour-iframe.
+
+#### After
+```{.lua .numberLines startFrom="1" added="1-13,16-28" filename="_extensions/stlite/stlite.lua:1-28"}
+-- Embed stlite (Streamlit in the browser) apps from `{stlite-python}` code blocks. -- <1>
+--
+-- Each block becomes an iframe pointing at share.stlite.net. The URL is written
+-- to `data-stlite-src`; stlite.js decides when to set `src`, so that in
+-- reveal.js decks only the apps near the current slide are running.
+--
+-- Options (document front matter or _quarto.yml):
+--
+--   stlite:
+--     lazy: true          # false = load every app on page load (upstream behaviour)
+--     preload-ahead: 1    # start an app this many slides before reaching it
+--     keep-behind: 0      # keep an app running this many slides after leaving it
+
+local stlite_sharing_url = "https://share.stlite.net/"
+
+local config = { -- <2>
+  lazy = true, -- <2>
+  preload_ahead = 1, -- <2>
+  keep_behind = 0, -- <2>
+} -- <2>
+
+local function warn(msg) -- <3>
+  if quarto and quarto.log and quarto.log.warning then -- <3>
+    quarto.log.warning("[stlite] " .. msg) -- <3>
+  else -- <3>
+    io.stderr:write("[stlite] WARNING: " .. msg .. "\n") -- <3>
+  end -- <3>
+end -- <3>
+```
+1. The header documents the three options in one place. `--` starts a Lua comment, so the `#` inside is just text.
+2. A module-level table holding the defaults. It is filled in by the `Meta` pass before any code block is converted. The keys use underscores because a bare Lua key can't contain `-`.
+3. A warning helper. `a and a.b and a.b.c` is Lua's idiom for "only if each level exists", a nil-safe chain. Under Quarto it prints a `(W)` line in the render log. Under plain Pandoc it falls back to standard error.
+:::
+
+The two readers that follow turn whatever YAML the author wrote into a boolean or a count, and fall back to the default with a warning when the value makes no sense.
+
+::: {.panel-tabset}
+#### Before
+```{.lua .numberLines startFrom="1" changed="3" filename="_extensions/stlite/stlite.lua:1-3@520f9b7"}
+local stlite_sharing_url = "https://share.stlite.net/"
+
+function CodeBlock(el) -- <1>
+```
+1. There was no metadata handling at all.
+
+#### After
+```{.lua .numberLines startFrom="30" added="30-56" filename="_extensions/stlite/stlite.lua:30-56"}
+local function read_bool(value, name, default)
+  if value == nil then return default end -- <1>
+  if type(value) == "boolean" then return value end -- <2>
+  local s = pandoc.utils.stringify(value):lower() -- <3>
+  if s == "true" or s == "yes" then return true end -- <3>
+  if s == "false" or s == "no" then return false end -- <3>
+  warn("option '" .. name .. "' should be true or false; using " .. tostring(default)) -- <4>
+  return default -- <4>
+end
+
+local function read_count(value, name, default)
+  if value == nil then return default end -- <1>
+  local n = tonumber(pandoc.utils.stringify(value)) -- <5>
+  if n == nil or n < 0 or n ~= math.floor(n) then -- <6>
+    warn("option '" .. name .. "' should be a whole number >= 0; using " .. default) -- <6>
+    return default -- <6>
+  end
+  return math.floor(n) -- <7>
+end
+
+local function read_config(meta) -- <8>
+  local opts = meta["stlite"] -- <8>
+  if opts == nil then return end -- <8>
+  config.lazy = read_bool(opts["lazy"], "lazy", config.lazy) -- <9>
+  config.preload_ahead = read_count(opts["preload-ahead"], "preload-ahead", config.preload_ahead) -- <9>
+  config.keep_behind = read_count(opts["keep-behind"], "keep-behind", config.keep_behind) -- <9>
+end
+```
+1. A missing option keeps the default. Indexing a missing key in a Lua table gives `nil`, not an error.
+2. Pandoc hands a YAML `true` or `false` to Lua as a plain boolean, so it can be returned as is.
+3. Anything else arrives as Pandoc metadata (formatted text), so `pandoc.utils.stringify` flattens it to a plain string first. Accepting `yes` and `no` as well is a small convenience.
+4. An unrecognised value warns and keeps the default rather than failing the render. `tostring` is needed because `..` won't join a boolean.
+5. Numbers also arrive as metadata text, so they are stringified and then parsed. `tonumber` returns `nil` for anything that isn't a number.
+6. This rejects non-numbers, negatives and fractions. With `preload-ahead: "x"` the render log shows `(W) [stlite] option 'preload-ahead' should be a whole number >= 0; using 1` *(observed)*.
+7. `math.floor` makes `1.0` print as `1` in the HTML attribute later.
+8. The `Meta` pass entry point: `meta` is the document metadata as a table, and a document with no `stlite:` key leaves the defaults untouched.
+9. YAML keys keep their hyphens, so they are looked up with `opts["preload-ahead"]`. Bracket syntax works for any string key.
+:::
+
+### Writing the iframe {#sec-tour-iframe}
+
+With the options known, each `{stlite-python}` block becomes an iframe. The key change is where the app's URL goes.
+
+::: {.panel-tabset}
+#### Before
+```{.lua .numberLines startFrom="3" changed="3,5,7,17" filename="_extensions/stlite/stlite.lua:3-19@520f9b7"}
+function CodeBlock(el)
+  if el.attr and el.attr.classes:find_if(function (c) return string.match(c, "{?stlite%-python}?") end) then
+      encoded_code = pandoc.pipe("python", {"-c", "import sys; import urllib.parse; print(urllib.parse.quote(sys.stdin.read()))"}, el.text) -- <1>
+
+      src = stlite_sharing_url .. "?embed=true" .. "#code=" .. encoded_code
+
+      quarto.doc.add_html_dependency(
+        {
+          name = "stlite",
+          stylesheets = {"style.css"},
+          scripts = {"iframeResizer.min.js", "stlite.js"},
+        }
+      )
+
+      return pandoc.RawBlock("html", "<iframe src=\"" .. src .. "\" class=\"stlite\"></iframe>") -- <2>
+  end
+end
+```
+1. `encoded_code` and `src` were globals (no `local`), and `print` left a trailing newline in the encoded code, which ended up inside the URL.
+2. A plain `src`: the browser starts the app as soon as it parses this tag.
+
+#### After
+```{.lua .numberLines startFrom="58" changed="58,60,64,83" added="61-62,74-82,86-91" filename="_extensions/stlite/stlite.lua:58-91"}
+local function code_block(el) -- <1>
+  if el.attr and el.attr.classes:find_if(function (c) return string.match(c, "{?stlite%-python}?") end) then
+      local encoded_code = pandoc.pipe("python", {"-c", "import sys; import urllib.parse; print(urllib.parse.quote(sys.stdin.read()))"}, el.text) -- <2>
+      -- Drop the newline print() adds, so it doesn't end up inside the URL. -- <3>
+      encoded_code = encoded_code:gsub("%s+$", "") -- <3>
+
+      local src = stlite_sharing_url .. "?embed=true" .. "#code=" .. encoded_code -- <2>
+
+      quarto.doc.add_html_dependency(
+        {
+          name = "stlite",
+          stylesheets = {"style.css"},
+          scripts = {"iframeResizer.min.js", "stlite.js"},
+        }
+      )
+
+      local attrs = "data-stlite-src=\"" .. src .. "\"" -- <4>
+      if config.lazy then -- <5>
+        attrs = attrs -- <5>
+          .. " data-stlite-preload-ahead=\"" .. config.preload_ahead .. "\"" -- <5>
+          .. " data-stlite-keep-behind=\"" .. config.keep_behind .. "\"" -- <5>
+      else -- <6>
+        attrs = "src=\"" .. src .. "\" " .. attrs .. " data-stlite-lazy=\"false\"" -- <6>
+      end -- <6>
+
+      return pandoc.RawBlock("html", "<iframe " .. attrs .. " class=\"stlite\"></iframe>") -- <7>
+  end
+end
+
+-- Read the options first, then convert the code blocks. -- <8>
+return { -- <8>
+  { Meta = read_config }, -- <8>
+  { CodeBlock = code_block }, -- <8>
+} -- <8>
+```
+1. Now a local function, registered explicitly at the end of the file instead of by its global name.
+2. The same Python one-liner URL-encodes the app code, as before. `local` keeps both variables out of Lua's global table.
+3. Strips the newline that Python's `print` adds. Without this, every rendered `<iframe>` tag was split across two lines *(observed)*. Browsers drop the newline from URLs, but it made the output awkward to inspect.
+4. The URL now goes in `data-stlite-src`. It's an attribute that neither the browser nor reveal.js acts on, so nothing loads until `stlite.js` copies it into `src` (@sec-tour-sync).
+5. In lazy mode, each iframe carries the deck's loading window with it. For the example deck, every iframe gets `data-stlite-preload-ahead="1" data-stlite-keep-behind="0"` *(observed in the rendered HTML)*.
+6. With `lazy: false`, the iframe also gets a real `src`, so it loads at once as upstream did. `data-stlite-lazy="false"` tells the script to leave it alone. `data-stlite-src` stays, because the script uses it to work out iframe-resizer's allowed origin.
+7. The final tag, for example `<iframe data-stlite-src="https://share.stlite.net/?embed=true#code=…" data-stlite-preload-ahead="1" data-stlite-keep-behind="0" class="stlite">`.
+8. Returning a list of two filters makes Pandoc run the `Meta` pass over the whole document first, then the `CodeBlock` pass, so `config` is filled before any block reads it. See @sec-decisions for why one table wouldn't do.
+:::
+
+### Starting up in the browser {#sec-tour-startup}
+
+Everything from here runs in the reader's browser. Quarto adds `stlite.js` to any page with at least one `{stlite-python}` block, through `add_html_dependency` above. Its entry point is the page's `load` event at the bottom of the file, which hands over to `setup()`.
+
+::: {.panel-tabset}
+#### Before
+```{.js .numberLines startFrom="1" changed="1-3" filename="_extensions/stlite/stlite.js:1-3@520f9b7"}
+window.addEventListener("load", function(event) { // <1>
+  iFrameResize({ minHeight: 140 }, ".stlite") // <1>
+}); // <1>
+```
+1. The whole of the old script: resize the iframes, which were already loading because they had a `src`.
+
+#### After
+```{.js .numberLines startFrom="69" changed="87,95,97" added="69-86,88-94,96,98" filename="_extensions/stlite/stlite.js:69-98"}
+  function setup() {
+    if (typeof window.Reveal === "undefined") { // <1>
+      loadAll(); // <1>
+      return; // <1>
+    } // <1>
+    if (Reveal.isSpeakerNotes && Reveal.isSpeakerNotes()) { // <2>
+      return; // <2>
+    } // <2>
+    if ((Reveal.isPrintView && Reveal.isPrintView()) || // <3>
+        (Reveal.isScrollView && Reveal.isScrollView())) { // <3>
+      loadAll(); // <3>
+      return; // <3>
+    } // <3>
+    Reveal.on("slidechanged", sync); // <4>
+    if (Reveal.isReady()) sync(); // <5>
+    else Reveal.on("ready", sync); // <5>
+  }
+
+  window.addEventListener("load", function () { // <6>
+    // iframe-resizer normally takes the allowed origin from each iframe's src
+    // when it is set up, but lazy iframes have no src yet, so list it here.
+    var origins = []; // <7>
+    frames().forEach(function (f) { // <7>
+      var o = new URL(f.getAttribute("data-stlite-src"), location.href).origin; // <7>
+      if (origins.indexOf(o) === -1) origins.push(o); // <7>
+    }); // <7>
+    iFrameResize({ minHeight: 140, checkOrigin: origins }, ".stlite"); // <8>
+    setup(); // <9>
+  }); // <9>
+})();
+```
+1. Not a reveal.js page (for example `format: html`): load every app straight away, which is the old behaviour. `typeof x === "undefined"` is the safe test for a global that may not exist, because reading an undeclared name directly throws.
+2. The speaker view's preview copies of the deck never start apps. `Reveal.isSpeakerNotes &&` guards against reveal.js versions that lack the method. In the speaker-view copy of a six-app deck, no apps loaded *(observed)*.
+3. Print/PDF export and scroll view show every slide at once, so every app must be running.
+4. The normal case: re-check which apps should run after every slide change.
+5. Run once for the slide the deck opened on. That might not be the first slide, if the URL has a slide hash. reveal.js may or may not be ready by the time the `load` event fires, so both orders are handled.
+6. Runs once the page and all its scripts have loaded, as before.
+7. Collects the distinct origins of the app URLs (in practice just `https://share.stlite.net`). `new URL(…).origin` extracts the scheme, host and port.
+8. iframe-resizer resizes each iframe from height messages its app posts to the page, and by default it trusts only the origin of the iframe's `src` *at setup*. Lazy iframes have no `src` then, so every message was rejected with `Unexpected message received from: https://share.stlite.net` and the iframes stayed at the browser's 150px default *(observed)*. Passing the origin list fixed both.
+9. Loading starts only after resizing is set up, so even the first apps to load get resized.
+:::
+
+### Deciding which apps run {#sec-tour-sync}
+
+`sync()` is the heart of the change: on every slide change, each lazy iframe is loaded if the current slide is inside its window, and unloaded otherwise.
+
+::: {.panel-tabset}
+#### Before
+```{.js .numberLines startFrom="1" changed="1-3" filename="_extensions/stlite/stlite.js:1-3@520f9b7"}
+window.addEventListener("load", function(event) { // <1>
+  iFrameResize({ minHeight: 140 }, ".stlite")
+});
+```
+1. Nothing decided whether an app ran; all of this block is new.
+
+#### After
+```{.js .numberLines startFrom="37" added="37-67" filename="_extensions/stlite/stlite.js:37-67"}
+  function loadFrame(f) { // <1>
+    if (!f.getAttribute("src")) f.setAttribute("src", f.getAttribute("data-stlite-src")); // <1>
+  } // <1>
+
+  function unloadFrame(f) { // <2>
+    if (f.getAttribute("src")) { // <2>
+      // Removing src alone doesn't unload the frame in all browsers (Firefox). // <3>
+      f.setAttribute("src", "about:blank"); // <3>
+      f.removeAttribute("src"); // <3>
+    } // <2>
+  } // <2>
+
+  function loadAll() { // <4>
+    lazyFrames().forEach(loadFrame); // <4>
+  } // <4>
+
+  function sync() {
+    var slides = Reveal.getSlides(); // <5>
+    var current = slides.indexOf(Reveal.getCurrentSlide()); // <5>
+    lazyFrames().forEach(function (f) {
+      var own = slides.indexOf(f.closest("section")); // <6>
+      if (own === -1) { // <7>
+        loadFrame(f); // <7>
+        return; // <7>
+      } // <7>
+      var ahead = countAttr(f, "data-stlite-preload-ahead", DEFAULT_PRELOAD_AHEAD); // <8>
+      var behind = countAttr(f, "data-stlite-keep-behind", DEFAULT_KEEP_BEHIND); // <8>
+      if (current >= own - ahead && current <= own + behind) loadFrame(f); // <9>
+      else unloadFrame(f); // <9>
+    });
+  }
+```
+1. Setting `src` makes the browser start loading the app. The check makes it idempotent: an app already running isn't restarted when `sync` runs again.
+2. Unloading is likewise a no-op for an iframe that has no `src`.
+3. Navigating to `about:blank` tears down the app's page and its Pyodide worker. Removing the attribute afterwards puts the iframe back in its "not loaded" state, so `loadFrame` will reload it later. reveal.js unloads its own lazy iframes the same way *(observed in reveal.js 5.1.0's bundled source)*.
+4. Used by `setup()` when every app should run.
+5. A flat index for every slide and for the current one, so "how far apart" is simple subtraction. `getSlides()` flattens vertical stacks: in a 75-slide deck arranged in 9 horizontal stacks, the indices matched reading order *(observed)*.
+6. `closest("section")` walks up from the iframe to the nearest `<section>`, the slide it sits on, even when it is nested inside columns or a fragment.
+7. An iframe that isn't inside any slide (unexpected in a deck) just loads, rather than never appearing.
+8. The window comes from the iframe's own attributes (@sec-tour-iframe), with the script's defaults as a fallback.
+9. The rule: load while `own - ahead ≤ current ≤ own + behind`. In the example deck (ahead 1, behind 0) on slide 3, the slider (own 3) and text-input (own 4) apps load and the radio app (own 2) unloads, since `3 ≤ 2` is false.
+:::
+
+### Finding the frames {#sec-tour-frames}
+
+The small helpers `sync` and `setup` use, along with the file's header comment, which summarises the behaviour.
+
+::: {.panel-tabset}
+#### Before
+```{.js .numberLines startFrom="1" changed="1-3" filename="_extensions/stlite/stlite.js:1-3@520f9b7"}
+window.addEventListener("load", function(event) { // <1>
+  iFrameResize({ minHeight: 140 }, ".stlite")
+});
+```
+1. The old script selected iframes only through iframe-resizer's `".stlite"` selector; all of this block is new.
+
+#### After
+```{.js .numberLines startFrom="1" added="1-35" filename="_extensions/stlite/stlite.js:1-35"}
+// Load stlite iframes on demand. // <1>
+//
+// Each stlite iframe runs its own Pyodide runtime (roughly 150-300 MB), so
+// loading every app on page load can use a lot of memory. stlite.lua writes
+// the app URL to `data-stlite-src`; this script sets `src` when the app is
+// needed and resets it to about:blank when it isn't.
+//
+// - reveal.js: an app is loaded while the current slide is between
+//   `preload-ahead` slides before its own slide and `keep-behind` slides
+//   after it (from data attributes set by stlite.lua).
+// - reveal.js speaker view previews: apps are never loaded.
+// - reveal.js print/PDF or scroll view, and non-reveal documents: all apps load.
+//
+// `data-stlite-src` is ignored by reveal.js, so its own lazy-loading and
+// fragment handling (which would delay loading until a fragment is shown)
+// doesn't interfere.
+
+(function () { // <2>
+  var DEFAULT_PRELOAD_AHEAD = 1; // <3>
+  var DEFAULT_KEEP_BEHIND = 0; // <3>
+
+  function frames() { // <4>
+    return document.querySelectorAll("iframe.stlite[data-stlite-src]"); // <4>
+  } // <4>
+
+  function lazyFrames() { // <5>
+    return Array.prototype.filter.call(frames(), function (f) { // <5>
+      return f.getAttribute("data-stlite-lazy") !== "false"; // <5>
+    }); // <5>
+  } // <5>
+
+  function countAttr(f, name, fallback) { // <6>
+    var v = parseInt(f.getAttribute(name), 10); // <6>
+    return isNaN(v) || v < 0 ? fallback : v; // <6>
+  } // <6>
+```
+1. The header states the rules in one place. The memory figure in it is an estimate, not a measurement *(inferred)*.
+2. The immediately invoked function expression that keeps every name here out of the page's globals (see @sec-concepts). It closes on line 98.
+3. Fallbacks matching the Lua defaults, used only if an iframe lacks the attributes, for example HTML written by an older version of the filter.
+4. Every iframe this extension made, lazy or not. The selector requires both the class and the attribute.
+5. Only the iframes the script manages. `!== "false"` treats a missing attribute as lazy. `!==` is JavaScript's strict comparison, with no type coercion.
+6. Reads a count attribute, falling back on junk. Always pass `parseInt` the radix `10`. It returns `NaN` for `null`, and `NaN` is the one value not equal to itself, so it needs `isNaN` to detect.
+:::
+
+### Tests {#sec-tour-tests}
+
+The repository has no automated tests. The new example deck is the manual test fixture: it has apps on neighbouring slides and one app inside a fragment.
+
+::: {.callout-note collapse="true" title="Example deck: example-revealjs.qmd (new)"}
+````{.markdown .numberLines startFrom="1" filename="example-revealjs.qmd:1-49"}
+---
+title: "Stlite reveal.js example"
+format: revealjs
+filters:
+  - stlite <!-- <1> -->
+stlite: <!-- <2> -->
+  preload-ahead: 1 <!-- <2> -->
+  keep-behind: 0 <!-- <2> -->
+---
+
+## No app here
+
+The app on the next slide has already started loading in the background. <!-- <3> -->
+
+Open the browser's task manager (Chrome: `Shift+Esc`) to watch apps start and stop as you move through the slides.
+
+## Radio
+
+```{stlite-python}
+import streamlit as st
+
+st.radio("Choose an option", ["A", "B", "C"])
+```
+
+## Slider (inside a fragment)
+
+::: {.fragment} <!-- <4> -->
+
+```{stlite-python}
+import streamlit as st
+
+value = st.slider("Pick a number", 0, 10, 2)
+st.write(f"Chosen value: {value}")
+```
+
+::: <!-- <4> -->
+
+## Text input
+
+```{stlite-python}
+import streamlit as st
+
+name = st.text_input("Your name", "Quarto")
+st.write(f"Hello, {name}!")
+```
+
+## No app here either
+
+The apps on the previous slides have been unloaded. <!-- <5> -->
+````
+1. Inside this repository the extension is found by its folder name, `stlite`. A deck that installed it with `quarto add` would use `bergam0t/stlite`.
+2. The options, spelled out at their default values so they are easy to experiment with.
+3. Slide 1. Its "next slide" is the radio app, which `preload-ahead: 1` starts loading here.
+4. The case reveal.js's own lazy loading gets wrong: this app must load before the fragment is revealed (@sec-decisions).
+5. Slide 5. With `keep-behind: 0`, no app is running here.
+:::
+
+Housekeeping, not toured:
+- `_extensions/stlite/_extension.yml`: version bumped from 0.1.0 to 0.2.0, and the fork's authors added after the original author.
+- `README.md`: install and filter names changed to the fork's, upstream's "TODO" description replaced, and new sections on on-demand loading, the options, the examples and what differs from upstream.
+
+## How the pieces fit together {#sec-how-it-fits}
+
+There are four actors: the Lua filter at render time, then three in the browser, namely `stlite.js`, reveal.js, and iframe-resizer talking to each app inside its iframe. They communicate only through HTML attributes, reveal.js events and `postMessage`. @fig-flow follows the example deck from render to the reader stepping onto slide 3.
+
+```{mermaid}
+%%| label: fig-flow
+%%| fig-cap: "How an app gets loaded and unloaded"
+sequenceDiagram
+  participant L as stlite.lua (render)
+  participant P as Page and stlite.js
+  participant R as reveal.js
+  participant F as App iframes
+  L->>P: iframes with data-stlite-src and window attributes
+  P->>P: load event, iFrameResize with checkOrigin
+  R->>P: ready, slide 0
+  P->>F: sync, nothing in any window
+  R->>P: slidechanged to 1
+  P->>F: set src on radio app (own 2)
+  F-->>P: height messages, iframe resized
+  R->>P: slidechanged to 3
+  P->>F: unload radio, load slider and text input
+```
+
+Some interactions that aren't obvious from either file alone:
+
+- **reveal.js leaves these iframes alone.** Its built-in lazy loading acts on `iframe[data-src]`, and its unloading on iframes it marked itself (`data-lazy-loaded`) *(observed in reveal.js 5.1.0's source)*. `data-stlite-src` matches neither. On every slide change, reveal.js also posts a `slide:stop` message into the previous slide's iframes, which stlite apps ignore *(inferred)*.
+- **Fragments don't matter to `sync`.** It decides by slide, so an app inside a hidden fragment is already running before the fragment appears. On slide 2 of the example, the slider app (own 3) was already loaded while its fragment was still hidden *(observed)*.
+- **iframe-resizer copes with reloads.** It handshakes with the app again on every iframe `load` event, so an app that was unloaded and later reloaded is resized again *(observed: after leaving and returning to an app's slide, the frame resized to its content)*.
+- **Render time and browser agree through attributes.** The Lua filter is the only place that reads the options, and the script reads only what the filter wrote on each iframe. Changing a default means changing it in both files (`_extensions/stlite/stlite.lua:16-20` and `_extensions/stlite/stlite.js:19-20`), or iframes without attributes would behave differently.
+
+## Decisions and alternatives {#sec-decisions}
+
+**Its own attribute instead of reveal.js's `data-src`.** reveal.js 5.1 already lazy-loads iframes written as `<iframe data-src>`. It was rejected for two reasons, both read in reveal.js 5.1.0's bundled source *(observed)*:
+
+- It skips iframes inside a fragment that hasn't been shown yet, so every fragment-wrapped app would start booting only when revealed, in front of the audience. Hiding the fragment again unloads it.
+- Its `data-preload` option keeps an iframe loaded while its slide is within `viewDistance` (3 by default in Quarto's reveal.js config). In a deck where apps sit on five consecutive slides, they would nearly all be loaded together.
+
+A private attribute keeps loading fully under this extension's control.
+
+**The current slide plus the next one, by default.** Loading only the current slide's apps gives the lowest memory use, but every app would then visibly boot after you arrive, including the moment a fragment is revealed. Loading the next slide's apps as well means at most two slides' apps run at once, and an app has usually finished booting by the time you get to it *(stated: the approach agreed when the change was planned)*. `keep-behind` defaults to 0 because stepping back is rarer than stepping forward *(inferred)*.
+
+**Per-document options, passed per iframe.** The window became configurable so that one copy of the extension suits decks with different needs *(stated: the fork exists so that it can be reused across decks)*. The options are written onto every iframe as `data-` attributes, rather than into a separate global config script. That keeps each iframe self-describing and leaves the JavaScript without any configuration channel *(inferred: no other reason is recorded)*. A per-block override isn't supported yet (@sec-limitations).
+
+**Two filter passes, not one table.** Pandoc runs the functions in one filter table by element type: block functions such as `CodeBlock` before `Meta`. A single table would convert every block before the options were read. A test filter under Quarto 1.11's Pandoc 3.10 printed `CodeBlock` before `Meta` *(observed)*.
+
+**`lazy: false` keeps upstream's behaviour.** It is an escape hatch for documents where eager loading is wanted, such as a page with a single app *(code: `_extensions/stlite/stlite.lua:79-81`)*.
+
+**A fork rather than local edits.** The same change was first made to a vendored copy of the upstream extension inside a deck. It moved to this fork so that a later `quarto update` couldn't silently undo it, and so that other decks can install it *(stated)*.
+
+## Verification {#sec-verification}
+
+There are no automated tests in this repository. These checks were run by hand:
+
+- **Rendering:** `quarto render example-revealjs.qmd` produced iframes with `data-stlite-src`, `data-stlite-preload-ahead="1"` and `data-stlite-keep-behind="0"`, and no `src` *(observed)*.
+  - With `preload-ahead: 0` and `keep-behind: 2`, the attributes followed the options *(observed)*.
+  - With `lazy: false`, each iframe got `src`, `data-stlite-src` and `data-stlite-lazy="false"` *(observed)*.
+  - With `preload-ahead: "x"`, the render warned and used 1 *(observed)*.
+- **Which apps load, example deck:** headless Chrome, driven over the DevTools protocol, stepped through the example deck. Each step recorded which slides' apps had a `src` *(observed)*:
+
+  | Current slide | Apps loaded (default options) | Apps loaded (`keep-behind: 1`) |
+  |---|---|---|
+  | 0, on open | none | none |
+  | 1 | 2 | 2 |
+  | 2 | 2, 3 | 2, 3 |
+  | 3 | 3, 4 | 2, 3, 4 |
+  | 4 | 4 | 3, 4 |
+  | 5 | none | 4 |
+
+  The slider app resized to 164px after booting, and no script errors were logged *(observed)*.
+- **iframe-resizer fix:** before the `checkOrigin` fix, the console showed `Unexpected message received from: https://share.stlite.net` for every app, and frames stayed at 150px. After it, there were no errors and frames resized *(observed)*.
+- **A real deck:** in a downstream teaching deck with six apps, no apps loaded on open (all six had before). At most two were loaded while stepping through, and the speaker-view copy loaded none *(observed)*.
+
+Gaps, all untested:
+- Firefox, including the `about:blank` unloading in `_extensions/stlite/stlite.js:44-45`.
+- Print/PDF and scroll view (`_extensions/stlite/stlite.js:77-81`).
+- A non-reveal page such as `example.qmd`.
+- `lazy: false` in a browser; only its rendered HTML was checked.
+- An iframe outside any slide.
+- Actual memory use. Only the number of loaded apps was measured, not megabytes.
+
+## Limitations and knock-on effects {#sec-limitations}
+
+- **Leaving a slide resets its app.** Unloading destroys the app, so widget values are lost, and returning means booting again, which takes a few seconds. `keep-behind` softens this for stepping back.
+- **Jumping is not preloaded.** Arriving by the overview, a slide-number jump or a link shows the boot delay, since only neighbours are preloaded.
+- **Options are per document.** Every app in a document shares the same window. Per-block overrides would need the Lua filter to read the block's own attributes. The script already honours per-iframe attributes, so it would need no change.
+- **Two copies of the defaults.** Lua (`_extensions/stlite/stlite.lua:16-20`) and JavaScript (`_extensions/stlite/stlite.js:19-20`) must be kept in step.
+- **Unchanged from upstream:** rendering still needs `python` on the `PATH` to URL-encode app code (`_extensions/stlite/stlite.lua:60`), and apps still run from `share.stlite.net`, so a deck needs an internet connection.
+- **Installed copies don't update themselves.** A deck holding a copy of version 0.1.0, or of this code, keeps that copy until it is replaced.
+
+## Check your understanding {#sec-quiz}
+
+**1. In the example deck, a reader is on slide 3 (the slider, inside a fragment). With `preload-ahead: 2` and `keep-behind: 0`, which apps are loaded?**
+
+::: {.callout-note collapse="true" title="Answer"}
+The slider (own 3) and text-input (own 4) apps: each satisfies `own - 2 ≤ 3 ≤ own`. The radio app (own 2) doesn't, because `3 ≤ 2` is false, so it is unloaded. See @sec-tour-sync.
+:::
+
+**2. The speaker view is opened while presenting the example deck. Do the apps run in its preview panes, and which line decides that?**
+
+::: {.callout-note collapse="true" title="Answer"}
+No. In those copies `Reveal.isSpeakerNotes()` is true, so `setup()` returns before subscribing to slide changes and no `src` is ever set (`_extensions/stlite/stlite.js:74-76`). See @sec-tour-startup.
+:::
+
+**3. You want one block to load eagerly, for example with ```` ```{stlite-python eager=true} ````, while the rest of the deck stays lazy. Where would you change the code?**
+
+::: {.callout-note collapse="true" title="Answer"}
+Only in `code_block` in `_extensions/stlite/stlite.lua`: read the block's attribute and emit `src` plus `data-stlite-lazy="false"` for that iframe, as the `lazy: false` branch does. `lazyFrames()` in `stlite.js` already skips any iframe marked that way. See @sec-tour-iframe and @sec-tour-frames.
+:::
+
+**4. Why does setting `src` to `about:blank` before removing it matter, rather than only removing `src`?**
+
+::: {.callout-note collapse="true" title="Answer"}
+Removing the attribute alone doesn't unload the frame in every browser (Firefox keeps the page running), so the app's runtime and its memory would stay. Navigating to `about:blank` first actually tears it down. See @sec-tour-sync.
+:::
+
+## Worth remembering {#sec-remember}
+
+- **The URL lives in `data-stlite-src`; `src` means "running".** Anything that needs an app's URL reads `data-stlite-src`. Anything that asks whether an app is loaded checks `src`.
+- **The options are read only in Lua.** The script sees them only as per-iframe attributes. A new option needs a reader in `read_config`, an attribute in `code_block` and a use in `stlite.js`.
+- **Defaults are duplicated** in `stlite.lua` and `stlite.js`: change both.
+- **Deck copies are snapshots.** Decks hold their own copy of `_extensions/stlite`, so a fix here only reaches a deck when it is copied or reinstalled there.
+
+## Useful elsewhere {#sec-useful-elsewhere}
+
+- **Gotcha: reveal.js lazy iframes and fragments.** In reveal.js 5.1, an `<iframe data-src>` inside a fragment isn't loaded until the fragment is shown, and is unloaded when you leave the slide *(observed in its source)*. For content that must be ready before it is revealed, take control of `src` yourself (@sec-decisions).
+- **Gotcha: iframe-resizer 4.3 and late `src`.** `checkOrigin` takes the trusted origin from each iframe's `src` at setup, so iframes that get a `src` later reject every message unless you pass `checkOrigin: [origins]` (@sec-tour-startup) *(observed)*.
+- **Gotcha: Pandoc filter order.** Within one Lua filter table, `CodeBlock` runs before `Meta` (Pandoc 3.10), so a filter that reads options from metadata should return two tables (@sec-tour-iframe) *(observed)*.
+- **Pattern: a private attribute to take over loading.** When a framework's own lazy-loading has the wrong rules, put the real URL in a `data-` attribute the framework doesn't know, and set `src` from your own logic (@sec-tour-sync). The cost: you now own loading, unloading and every special view (print, speaker notes) yourself.
+- **Technique: testing in headless Chrome without Playwright.** Start Chrome with `--headless=new --remote-debugging-port=<port>`, then use Node's built-in `fetch` and `WebSocket` to send DevTools commands such as `Runtime.evaluate`. Two snags came up *(observed)*. `Reveal.slide(h, v)` takes stack coordinates, not a flat index (use `Reveal.getIndices(slide)`). A simple static server let Chrome reuse a stale cached script until `Network.setCacheDisabled` was sent (@sec-verification).
+
+## Scope and provenance {#sec-scope}
+
+- **Range:** `520f9b7..063ca2a` on branch `main`: one commit, tagged `v0.2.0`. No pull request exists.
+- **Files covered:**
+  - Toured in full: `_extensions/stlite/stlite.lua` and `_extensions/stlite/stlite.js`.
+  - Shown as the test fixture: `example-revealjs.qmd`.
+  - Housekeeping only: `_extensions/stlite/_extension.yml` and `README.md`.
+- **Not toured:** `README.md` (documentation, housekeeping) and `_extensions/stlite/_extension.yml` (version and author bump).
+- **Not from this session:** none. Everything in the commit was made by this change.
+- **Context:** the change was first made and tested in a downstream deck's vendored copy of upstream `whitphx/stlite` 0.1.0, then moved here. The downstream deck isn't part of this repository.
+- **Snapshot:** tree `ef49a3428b41810d106a108ea8cb1da218544d0a`, head `520f9b70a7354f04f327356fec0460448aaf716e`.
