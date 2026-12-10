@@ -10,6 +10,13 @@
 --     lazy: true          # false = load every app on page load (upstream behaviour)
 --     preload-ahead: 1    # start an app this many slides before reaching it
 --     keep-behind: 0      # keep an app running this many slides after leaving it
+--     max-height: 450px   # cap each app's height; taller apps scroll inside it
+--
+-- `max-height` can also be set on one block, overriding the document value:
+--
+--   ```{.stlite-python max-height="350px"}
+--
+-- It takes a number (pixels) or a CSS length such as `450px` or `60vh`.
 
 local stlite_sharing_url = "https://share.stlite.net/"
 
@@ -17,6 +24,7 @@ local config = {
   lazy = true,
   preload_ahead = 1,
   keep_behind = 0,
+  max_height = nil,
 }
 
 local function warn(msg)
@@ -47,12 +55,25 @@ local function read_count(value, name, default)
   return math.floor(n)
 end
 
+-- A number (pixels) or a CSS length; nil if unset or not understood.
+local function read_length(value, name)
+  if value == nil then return nil end
+  local s = pandoc.utils.stringify(value):gsub("^%s+", ""):gsub("%s+$", "")
+  if s == "" or s:lower() == "none" then return nil end
+  if s:match("^%d+%.?%d*$") or s:match("^%d+%.?%d*%a+$") or s:match("^%d+%.?%d*%%$") then
+    return s
+  end
+  warn("option '" .. name .. "' should be a number of pixels or a CSS length such as 450px or 60vh; ignoring '" .. s .. "'")
+  return nil
+end
+
 local function read_config(meta)
   local opts = meta["stlite"]
   if opts == nil then return end
   config.lazy = read_bool(opts["lazy"], "lazy", config.lazy)
   config.preload_ahead = read_count(opts["preload-ahead"], "preload-ahead", config.preload_ahead)
   config.keep_behind = read_count(opts["keep-behind"], "keep-behind", config.keep_behind)
+  config.max_height = read_length(opts["max-height"], "max-height")
 end
 
 local function code_block(el)
@@ -78,6 +99,15 @@ local function code_block(el)
           .. " data-stlite-keep-behind=\"" .. config.keep_behind .. "\""
       else
         attrs = "src=\"" .. src .. "\" " .. attrs .. " data-stlite-lazy=\"false\""
+      end
+
+      local max_height = config.max_height
+      local block_max_height = el.attr.attributes["max-height"]
+      if block_max_height ~= nil then
+        max_height = read_length(block_max_height, "max-height")
+      end
+      if max_height ~= nil then
+        attrs = attrs .. " data-stlite-max-height=\"" .. max_height .. "\""
       end
 
       return pandoc.RawBlock("html", "<iframe " .. attrs .. " class=\"stlite\"></iframe>")

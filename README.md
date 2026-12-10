@@ -66,9 +66,26 @@ stlite:
   lazy: true          # false: load every app as soon as the page loads (the upstream behaviour)
   preload-ahead: 1    # start an app this many slides before its own slide
   keep-behind: 0      # keep an app running for this many slides after its own slide
+  max-height: 450px   # cap each app's height; taller apps scroll inside their frame
 ```
 
 For example, `keep-behind: 1` avoids an app restarting when you step back one slide, at the cost of keeping one more app in memory. `preload-ahead: 0` means at most one slide's apps run at a time, but each app then starts booting only when you reach its slide.
+
+### Capping the height of an app
+
+Each app's frame grows to fit the app. While an app is still loading it can briefly report a much larger height, which can push the rest of a slide out of place, for example when you jump straight to a slide whose app hasn't finished starting. `max-height` stops the frame growing past a set height; an app taller than that scrolls inside its frame.
+
+It takes a number of pixels (`450`) or a CSS length (`450px`, `60vh`). Leave it unset for no cap. Set it for the whole document as above, or for one app on the code block, which overrides the document value:
+
+````markdown
+```{.stlite-python max-height="350px"}
+import streamlit as st
+
+st.slider("Pick a number", 0, 10)
+```
+````
+
+Use `max-height="none"` on a block to remove a document-wide cap for that app.
 
 ## Examples
 
@@ -77,8 +94,10 @@ For example, `keep-behind: 1` avoids an app restarting when you step back one sl
 
 ## Changes from upstream
 
-Version 0.2.0 differs from [whitphx/quarto-stlite](https://github.com/whitphx/quarto-stlite) 0.1.0 as follows:
+Version 0.3.0 differs from [whitphx/quarto-stlite](https://github.com/whitphx/quarto-stlite) 0.1.0 as follows:
 
 - The iframe URL is written to `data-stlite-src` instead of `src`, and `stlite.js` loads and unloads apps as described above. Upstream loads every app on page load, and in speaker view each preview copy of the deck loads them all again.
 - The `stlite` options above.
 - iframe-resizer is told the allowed origin (`https://share.stlite.net`) up front, because lazy iframes have no `src` when it is set up.
+- The `max-height` option and per-block attribute (0.3.0).
+- In reveal.js, the apps on a slide are asked to re-measure their height each time the slide is shown, in case they started while it was hidden (0.3.0).

@@ -6,6 +6,7 @@ filters:
 stlite:
   preload-ahead: 1
   keep-behind: 0
+  max-height: 450px
 ---
 
 ## No app here
@@ -35,13 +36,17 @@ st.write(f"Chosen value: {value}")
 
 :::
 
-## Text input
+## Text input (smaller height cap)
 
-```{stlite-python}
+Every app in this deck is capped at 450px by `max-height` in the header. This one sets its own, lower cap on the code block, so its output scrolls inside the frame.
+
+```{.stlite-python max-height="150px"}
 import streamlit as st
 
 name = st.text_input("Your name", "Quarto")
 st.write(f"Hello, {name}!")
+for i in range(10):
+    st.write(f"Line {i + 1}")
 ```
 
 ## No app here either
