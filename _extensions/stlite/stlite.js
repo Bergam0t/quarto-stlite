@@ -115,7 +115,14 @@
         // Pixels (450 or 450px) are given as a number, so iframe-resizer clamps
         // the height itself as well as setting CSS max-height. Other units
         // (60vh, 20em) are passed through as CSS only.
-        options.maxHeight = /^\d+(\.\d+)?(px)?$/.test(maxHeight) ? parseFloat(maxHeight) : maxHeight;
+        if (/^\d+(\.\d+)?(px)?$/i.test(maxHeight)) {
+          options.maxHeight = parseFloat(maxHeight);
+          // iframe-resizer throws if minHeight is above maxHeight, which would
+          // leave this frame unsized, so a small cap lowers the minimum too.
+          options.minHeight = Math.min(options.minHeight, options.maxHeight);
+        } else {
+          options.maxHeight = maxHeight;
+        }
         options.scrolling = "auto";
       }
       iFrameResize(options, f);

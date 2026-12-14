@@ -75,7 +75,7 @@ For example, `keep-behind: 1` avoids an app restarting when you step back one sl
 
 Each app's frame grows to fit the app. While an app is still loading it can briefly report a much larger height, which can push the rest of a slide out of place, for example when you jump straight to a slide whose app hasn't finished starting. `max-height` stops the frame growing past a set height; an app taller than that scrolls inside its frame.
 
-It takes a number of pixels (`450`) or a CSS length (`450px`, `60vh`). Leave it unset for no cap. Set it for the whole document as above, or for one app on the code block, which overrides the document value:
+It takes a positive number of pixels (`450`) or a CSS length (`450px`, `60vh`, `20em`). Percentages aren't accepted, because a percentage height has nothing to measure against in a slide; use `vh` instead. Leave it unset for no cap. Set it for the whole document as above, or for one app on the code block, which overrides the document value:
 
 ````markdown
 ```{.stlite-python max-height="350px"}
@@ -87,6 +87,8 @@ st.slider("Pick a number", 0, 10)
 
 Use `max-height="none"` on a block to remove a document-wide cap for that app.
 
+A value the extension can't read is reported as a warning when you render, and ignored: on a block, the app keeps the document's cap; in the header, there is no cap. A pixel cap below 140px (the usual minimum height of an app's frame) lowers that minimum to match.
+
 ## Examples
 
 - [example.qmd](example.qmd): a single app in an HTML page.
@@ -94,7 +96,7 @@ Use `max-height="none"` on a block to remove a document-wide cap for that app.
 
 ## Changes from upstream
 
-Version 0.3.0 differs from [whitphx/quarto-stlite](https://github.com/whitphx/quarto-stlite) 0.1.0 as follows:
+Version 0.3.1 differs from [whitphx/quarto-stlite](https://github.com/whitphx/quarto-stlite) 0.1.0 as follows:
 
 - The iframe URL is written to `data-stlite-src` instead of `src`, and `stlite.js` loads and unloads apps as described above. Upstream loads every app on page load, and in speaker view each preview copy of the deck loads them all again.
 - The `stlite` options above.
