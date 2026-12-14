@@ -1,0 +1,564 @@
+---
+title: "Cap the height of stlite apps"
+date: 2026-12-14
+format:
+  html:
+    embed-resources: true
+    toc: true
+    grid:
+      sidebar-width: 0px
+      body-width: 1050px
+    code-annotations: below
+    theme:
+      light: flatly
+      dark: darkly
+    respect-user-color-scheme: true
+    include-in-header:
+      text: |
+        <style>
+        body { --mermaid-fg-color--lightest: rgba(128,128,128,.08); --mermaid-fg-color--lighter: #adb5bd; }
+        body.quarto-dark { --mermaid-label-fg-color: #fff; --mermaid-edge-color: #adb5bd; }
+        body.quarto-dark :is(.edgeLabel, .edgeLabel p, .labelBkg) { background-color: var(--mermaid-label-bg-color) !important; }
+        .code-annotation-container-grid dd code:not(.sourceCode) { background-color: rgba(236,240,241,.65); }
+        body.quarto-dark .code-annotation-container-grid dd code:not(.sourceCode) { background-color: rgba(67,67,67,.65); }
+        </style>
+        <style>
+        div.sourceCode code > span:is(.kompreni-added, .kompreni-removed, .kompreni-changed) { display: inline-block; min-width: 100%; }
+        div.sourceCode code > span.kompreni-added { background: rgba(46,160,67,.18); }
+        div.sourceCode code > span.kompreni-removed { background: rgba(248,81,73,.18); }
+        div.sourceCode code > span.kompreni-changed { background: rgba(214,162,28,.24); }
+        div.sourceCode code > span:is(.kompreni-added, .kompreni-removed, .kompreni-changed)::after { position: absolute; left: 3em; top: 0; width: 1em; text-align: center; font-weight: bold; }
+        div.sourceCode code > span.kompreni-added::after { content: "+"; color: #2ea043; }
+        div.sourceCode code > span.kompreni-removed::after { content: "−"; color: #e5534b; }
+        div.sourceCode code > span.kompreni-changed::after { content: "~"; color: #c69026; }
+        </style>
+        <script>
+        document.addEventListener("DOMContentLoaded", () => {
+          for (const div of document.querySelectorAll("div.sourceCode:is([data-added], [data-removed], [data-changed])")) {
+            const kinds = {};
+            for (const kind of ["added", "removed", "changed"]) {
+              for (const part of (div.dataset[kind] || "").split(",").filter(p => p.trim())) {
+                const [a, b] = part.split("-").map(Number);
+                for (let n = a; n <= (b || a); n++) kinds[n] = kind;
+              }
+            }
+            for (const span of div.querySelectorAll("code > span[id]")) {
+              const kind = kinds[Number(span.id.split("-").pop())];
+              if (kind) span.classList.add("kompreni-" + kind);
+            }
+          }
+        });
+        </script>
+kompreni:
+  schema: 1
+  kind: walkthrough
+  summary: "A new max-height option (per document, or per code block) caps each stlite iframe's height so a still-loading app can't push a reveal.js slide out of place; capped apps scroll, and apps on a slide re-measure when it is shown."
+  source: commit
+  base: 39ea9ffcfbade2145f01a586a823fc92b885f00c
+  tip: 0f8884500c629b4f62908bbc0b73059f46fa92c3
+  dirty: false
+  branch: main
+  commits: [0f8884500c629b4f62908bbc0b73059f46fa92c3]
+  files: [_extensions/stlite/stlite.lua, _extensions/stlite/stlite.js, example-revealjs.qmd, _extensions/stlite/_extension.yml, README.md]
+  blobs: {_extensions/stlite/stlite.lua: a2a3f0649806519e00b1361a1ab9c2d144049acc, _extensions/stlite/stlite.js: ba0816ec757df6f4da5b9ebd4ffa21d2bbad04ff, example-revealjs.qmd: 3a9cdf017be7963b299362501c2a219806d3f2ba, _extensions/stlite/_extension.yml: de0a74f9210039881548515ca343d6dd4bd3e62c, README.md: b9aa5ae306bbe3c21a1cdeb138162716f64662c9}
+  level: new-to-language
+  depth: deep
+  code: all
+  tests: "No automated tests exist. Manual: quarto render of example-revealjs.qmd gave the expected data-stlite-max-height attributes, and node --check passed on stlite.js. Not tested in a browser."
+  lessons:
+    - {kind: gotcha, topic: "iframe-resizer 4.3", summary: "maxHeight given as a number is enforced by iframe-resizer itself and set as CSS; given as a CSS string such as 60vh it is only set as CSS, because its range check compares against Number('60vh'), which is NaN."}
+    - {kind: gotcha, topic: "iframe-resizer 4.3", summary: "With the default scrolling: false the iframe gets overflow hidden, so capping its height without scrolling: 'auto' cuts the content off with no way to reach it."}
+    - {kind: gotcha, topic: "reveal.js 5.1 fragments", summary: "An unrevealed fragment is hidden with opacity 0 and visibility hidden, so it still takes up layout space, and anything inside it that grows moves the visible content."}
+  related: [kompreni/walkthroughs/2026-12-09-load-stlite-apps-on-demand.qmd]
+---
+
+## Overview {#sec-overview}
+
+Each `{stlite-python}` code block becomes an iframe that runs a Streamlit app in the browser, and iframe-resizer makes each iframe exactly as tall as its app. This change adds a `max-height` option that puts a ceiling on that height, for a whole document or for one code block. An app taller than its cap scrolls inside its frame instead of stretching the page. The script also asks the apps on a reveal.js slide to measure themselves again each time the slide is shown.
+
+::: {.callout-note title="At a glance"}
+- **Scope:** commit `0f88845` on branch `main`, on top of `39ea9ff`. Version 0.3.0.
+- **Main files:** `_extensions/stlite/stlite.lua` (reads the option at render time) and `_extensions/stlite/stlite.js` (applies it in the browser). Also `example-revealjs.qmd`, which demonstrates it, plus README and version updates.
+- **Level:** new to Lua and JavaScript, but an experienced programmer. The Lua, JavaScript and reveal.js basics were covered in the earlier walkthrough; this one explains only what is new here.
+- **Depth:** a full code tour of every changed line.
+- **After reading** you should be able to predict the height attribute and behaviour of any app given its document and block options, and know where to change how the cap is applied.
+- **Earlier walkthroughs:** [Load stlite apps on demand in reveal.js decks](2026-12-09-load-stlite-apps-on-demand.qmd), which introduced the lazy loading this change builds on.
+:::
+
+## The problem {#sec-problem}
+
+In a teaching deck, a slide whose app sat inside a not-yet-revealed fragment was badly laid out until the app finished loading: the slide's opening text was drawn over its title, and the content below was pushed out of place *(observed, in a screenshot of the deck)*. It happened when the presenter jumped straight to that slide, so that the app was still booting on arrival *(stated)*. Stepping through slide by slide usually hid it, because the deck preloads apps a few slides ahead and the app was ready by the time its slide appeared *(stated)*. Turning preloading off wasn't an option: loading apps on demand is what keeps the deck's memory use down (see the earlier walkthrough).
+
+Two facts explain why an unseen app could disturb visible text. First, reveal.js 5.1 hides an unrevealed fragment with `opacity: 0` and `visibility: hidden` *(observed in the bundled `reveal.css`)*, which hides it from view but not from layout: it still takes up its full height. Second, nothing limited how tall a frame could get. Exactly why the frame was so tall while loading isn't established. Probably the stlite page reports a much larger height while it boots than once the app has rendered, or it measured itself while its slide was hidden *(inferred: the layout went back to normal once the app had loaded)*.
+
+## Before {#sec-before}
+
+The running example is `example-revealjs.qmd`, as in the earlier walkthrough. Its slides, in reveal.js's flat order, are: 0 title, 1 "No app here", 2 radio, 3 slider (inside a fragment), 4 text input, 5 "No app here either". After this change the deck header sets `max-height: 450px`, and the text input block sets its own `max-height="150px"`, with ten extra lines of output so that its app is taller than that.
+
+Before the change, there was no such option. The Lua filter wrote three `data-stlite-*` attributes on each iframe and nothing about height (`_extensions/stlite/stlite.lua:74-83@39ea9ff`). In the browser, one call set up iframe-resizer for every frame at once, with a minimum height of 140px and no maximum (`_extensions/stlite/stlite.js:95@39ea9ff`). So the text input app's frame would have grown to whatever height the app reported, and any height it reported while booting went straight into the slide's layout. Nothing asked a frame to measure itself again when its slide came on screen.
+
+## Concepts used here {#sec-concepts}
+
+The earlier walkthrough covers Lua tables, `nil`, patterns, the IIFE wrapper in `stlite.js`, and the reveal.js API. These are new in this change.
+
+::: {.callout-tip title="Attributes on a Pandoc code block"}
+In Pandoc's fenced-code syntax, everything inside `{…}` is an attribute list: `.name` is a class, `#name` an id, and `key="value"` a key-value attribute. A Lua filter sees them as `el.attr.classes` and `el.attr.attributes`, a table keyed by attribute name, where a missing key gives `nil` (`_extensions/stlite/stlite.lua:105`). That's why the per-block form is written ```` ```{.stlite-python max-height="150px"} ````, with a dot. The extension also matches the class pattern `{?stlite%-python}?` (`_extensions/stlite/stlite.lua:80`), so the older ```` ```{stlite-python} ```` form keeps working, but only the dotted form is documented for carrying attributes.
+:::
+
+::: {.callout-tip title="Chaining methods on a function's result in Lua"}
+`string.gsub` returns two values: the new string and the number of replacements. `s:gsub(a, b):gsub(c, d)` still works, because a method call on the result of a call uses only that call's first value. Assigning with `local s = …` likewise keeps only the first value of the last `gsub` (`_extensions/stlite/stlite.lua:61`). Passing `s:gsub(…)` as the *last* argument to another function would pass both values.
+:::
+
+::: {.callout-tip title="iframe-resizer options and the per-frame object"}
+The bundled iframe-resizer is version 4.3.5. `iFrameResize(options, target)` takes a CSS selector, an element, or a list of them, and applies one `options` object to every iframe the call sets up. The options used here are `minHeight`, `maxHeight`, `checkOrigin` and `scrolling`. Once an iframe is set up, it carries an `iFrameResizer` property with methods such as `resize()`, which asks the page inside the frame to measure itself and report back (`_extensions/stlite/stlite.js:63`). That page needs iframe-resizer's companion script, which `share.stlite.net` already includes, since resizing worked before this change.
+:::
+
+::: {.callout-tip title="Regular expressions and parseFloat in JavaScript"}
+`/^\d+(\.\d+)?(px)?$/` is a regular-expression literal (JavaScript has them built in, unlike Lua's patterns), and `.test(s)` returns `true` if `s` matches. `parseFloat("150px")` reads the leading number and ignores the rest, giving `150` (`_extensions/stlite/stlite.js:118`). `parseFloat("60vh")` would give `60`, which is why the code checks the unit first.
+:::
+
+## Code tour {#sec-tour}
+
+Blocks from files that already existed have a **Before** tab with the matching code at `39ea9ff` and an **After** tab with the current code. The lines the change touched are tinted: yellow for changed, green for added, red for removed. The tour follows the option from where an author writes it, through the Lua filter at render time, to the script in the browser.
+
+### Asking for a cap {#sec-tour-example}
+
+An author sets the cap in the document header, and can override it on any one code block. The example deck does both.
+
+::: {.panel-tabset}
+#### Before
+```{.yaml .numberLines startFrom="6" filename="example-revealjs.qmd:6-9@39ea9ff"}
+stlite:
+  preload-ahead: 1
+  keep-behind: 0 # <1>
+---
+```
+1. The deck's options only controlled when apps load and unload, not how tall they get.
+
+#### After
+```{.yaml .numberLines startFrom="6" added="9" filename="example-revealjs.qmd:6-10"}
+stlite:
+  preload-ahead: 1
+  keep-behind: 0
+  max-height: 450px # <1>
+---
+```
+1. The document-wide cap: every app in the deck may be at most 450px tall, unless its block says otherwise. Numbers without a unit (`450`) mean pixels too.
+:::
+
+::: {.panel-tabset}
+#### Before
+`````{.markdown .numberLines startFrom="38" changed="38,40" filename="example-revealjs.qmd:38-45@39ea9ff"}
+## Text input
+
+```{stlite-python} <!-- <1> -->
+import streamlit as st
+
+name = st.text_input("Your name", "Quarto")
+st.write(f"Hello, {name}!")
+```
+`````
+1. The braced form, with no attributes, and a small app.
+
+#### After
+`````{.markdown .numberLines startFrom="39" changed="39,43" added="41-42,48-49" filename="example-revealjs.qmd:39-50"}
+## Text input (smaller height cap) <!-- <1> -->
+
+Every app in this deck is capped at 450px by `max-height` in the header. This one sets its own, lower cap on the code block, so its output scrolls inside the frame. <!-- <1> -->
+
+```{.stlite-python max-height="150px"} <!-- <2> -->
+import streamlit as st
+
+name = st.text_input("Your name", "Quarto")
+st.write(f"Hello, {name}!")
+for i in range(10): <!-- <3> -->
+    st.write(f"Line {i + 1}") <!-- <3> -->
+```
+`````
+1. The slide now says what it demonstrates, so someone opening the example knows what to look for.
+2. The per-block override, in the dotted attribute form (see @sec-concepts). For this app the 150px cap replaces the deck's 450px.
+3. Ten extra lines of output make the app taller than 150px, so the cap actually bites and the frame should scroll.
+:::
+
+### Reading the option {#sec-tour-read}
+
+The Lua filter's `Meta` pass reads the document-wide value into the `config` table before any block is converted, as it already did for the other options.
+
+::: {.panel-tabset}
+#### Before
+```{.lua .numberLines startFrom="9" filename="_extensions/stlite/stlite.lua:9-20@39ea9ff"}
+--   stlite:
+--     lazy: true          # false = load every app on page load (upstream behaviour)
+--     preload-ahead: 1    # start an app this many slides before reaching it
+--     keep-behind: 0      # keep an app running this many slides after leaving it
+
+local stlite_sharing_url = "https://share.stlite.net/"
+
+local config = {
+  lazy = true,
+  preload_ahead = 1,
+  keep_behind = 0, -- <1>
+}
+```
+1. Three options, all about loading.
+
+#### After
+```{.lua .numberLines startFrom="9" added="13-19,27" filename="_extensions/stlite/stlite.lua:9-28"}
+--   stlite:
+--     lazy: true          # false = load every app on page load (upstream behaviour)
+--     preload-ahead: 1    # start an app this many slides before reaching it
+--     keep-behind: 0      # keep an app running this many slides after leaving it
+--     max-height: 450px   # cap each app's height; taller apps scroll inside it -- <1>
+--
+-- `max-height` can also be set on one block, overriding the document value:
+--
+--   ```{.stlite-python max-height="350px"}
+--
+-- It takes a number (pixels) or a CSS length such as `450px` or `60vh`.
+
+local stlite_sharing_url = "https://share.stlite.net/"
+
+local config = {
+  lazy = true,
+  preload_ahead = 1,
+  keep_behind = 0,
+  max_height = nil, -- <2>
+}
+```
+1. The header comment documents the new option and its per-block form beside the existing ones.
+2. No cap by default, so documents that don't set the option behave exactly as before. Assigning `nil` to a table key is the same as leaving the key out; the line is there to list the option alongside the others.
+:::
+
+::: {.panel-tabset}
+#### Before
+```{.lua .numberLines startFrom="50" filename="_extensions/stlite/stlite.lua:50-56@39ea9ff"}
+local function read_config(meta)
+  local opts = meta["stlite"]
+  if opts == nil then return end
+  config.lazy = read_bool(opts["lazy"], "lazy", config.lazy)
+  config.preload_ahead = read_count(opts["preload-ahead"], "preload-ahead", config.preload_ahead)
+  config.keep_behind = read_count(opts["keep-behind"], "keep-behind", config.keep_behind) -- <1>
+end
+```
+1. Each option had a reader that turned YAML into a boolean or a whole number. A length needs a third kind.
+
+#### After
+```{.lua .numberLines startFrom="58" added="58-69,76" filename="_extensions/stlite/stlite.lua:58-77"}
+-- A number (pixels) or a CSS length; nil if unset or not understood.
+local function read_length(value, name)
+  if value == nil then return nil end -- <1>
+  local s = pandoc.utils.stringify(value):gsub("^%s+", ""):gsub("%s+$", "") -- <2>
+  if s == "" or s:lower() == "none" then return nil end -- <3>
+  if s:match("^%d+%.?%d*$") or s:match("^%d+%.?%d*%a+$") or s:match("^%d+%.?%d*%%$") then -- <4>
+    return s -- <4>
+  end -- <4>
+  warn("option '" .. name .. "' should be a number of pixels or a CSS length such as 450px or 60vh; ignoring '" .. s .. "'") -- <5>
+  return nil -- <5>
+end
+
+local function read_config(meta)
+  local opts = meta["stlite"]
+  if opts == nil then return end
+  config.lazy = read_bool(opts["lazy"], "lazy", config.lazy)
+  config.preload_ahead = read_count(opts["preload-ahead"], "preload-ahead", config.preload_ahead)
+  config.keep_behind = read_count(opts["keep-behind"], "keep-behind", config.keep_behind)
+  config.max_height = read_length(opts["max-height"], "max-height") -- <6>
+end
+```
+1. Unlike `read_bool` and `read_count`, this reader takes no default: `nil` means "no cap", and that is the only default there is.
+2. YAML values arrive as Pandoc metadata, so `stringify` flattens them to text, and the two `gsub` calls trim spaces from both ends (see @sec-concepts for why chaining them is safe). With the example's header, `s` is `"450px"`.
+3. `none` is accepted so that a block can switch off a document-wide cap (@sec-tour-attr). Lowercasing makes `None` work too.
+4. Three Lua patterns: a bare number (`450`, `450.5`), a number followed by letters (`450px`, `60vh`, `20em`), or a number followed by `%` (`%%` is a literal percent sign). The value is kept as a string; the browser decides what the unit means.
+5. Anything else is reported in the render log and ignored, so a typo gives no cap rather than a failed render or broken CSS.
+6. The document-wide value. With the example's header, `config.max_height` becomes `"450px"`.
+:::
+
+### Writing the attribute {#sec-tour-attr}
+
+When a block is converted to an iframe, the cap is written onto the iframe as one more `data-` attribute, after the loading attributes.
+
+::: {.panel-tabset}
+#### Before
+```{.lua .numberLines startFrom="74" filename="_extensions/stlite/stlite.lua:74-83@39ea9ff"}
+      local attrs = "data-stlite-src=\"" .. src .. "\""
+      if config.lazy then
+        attrs = attrs
+          .. " data-stlite-preload-ahead=\"" .. config.preload_ahead .. "\""
+          .. " data-stlite-keep-behind=\"" .. config.keep_behind .. "\""
+      else
+        attrs = "src=\"" .. src .. "\" " .. attrs .. " data-stlite-lazy=\"false\""
+      end
+
+      return pandoc.RawBlock("html", "<iframe " .. attrs .. " class=\"stlite\"></iframe>") -- <1>
+```
+1. Every iframe in a document got the same options, taken only from the document's metadata.
+
+#### After
+```{.lua .numberLines startFrom="95" added="104-112" filename="_extensions/stlite/stlite.lua:95-113"}
+      local attrs = "data-stlite-src=\"" .. src .. "\""
+      if config.lazy then
+        attrs = attrs
+          .. " data-stlite-preload-ahead=\"" .. config.preload_ahead .. "\""
+          .. " data-stlite-keep-behind=\"" .. config.keep_behind .. "\""
+      else
+        attrs = "src=\"" .. src .. "\" " .. attrs .. " data-stlite-lazy=\"false\""
+      end
+
+      local max_height = config.max_height -- <1>
+      local block_max_height = el.attr.attributes["max-height"] -- <2>
+      if block_max_height ~= nil then -- <2>
+        max_height = read_length(block_max_height, "max-height") -- <2>
+      end -- <2>
+      if max_height ~= nil then -- <3>
+        attrs = attrs .. " data-stlite-max-height=\"" .. max_height .. "\"" -- <3>
+      end -- <3>
+
+      return pandoc.RawBlock("html", "<iframe " .. attrs .. " class=\"stlite\"></iframe>")
+```
+1. Start from the document's value. For the radio and slider blocks that is `"450px"`, and it stays so, since they have no attribute.
+2. A block's own `max-height` attribute replaces the document's value outright, through the same reader. For the text input block, `max_height` becomes `"150px"`. An invalid or `none` value here gives `nil`: no cap for this block, not a fall back to the document's cap.
+3. The attribute is written only when there is a cap, and in both the lazy and eager branches. The text input iframe gets `data-stlite-max-height="150px"`, the other two `"450px"`. The value can't contain a quote, because `read_length` only lets digits, letters, `.` and `%` through, so it is safe inside the HTML attribute.
+:::
+
+### Setting up iframe-resizer for each frame {#sec-tour-setup}
+
+In the browser, the script reads the attribute when it sets up iframe-resizer on page load. The file's header comment now describes this.
+
+::: {.panel-tabset}
+#### Before
+```{.javascript .numberLines startFrom="14" filename="_extensions/stlite/stlite.js:14-18@39ea9ff"}
+// `data-stlite-src` is ignored by reveal.js, so its own lazy-loading and
+// fragment handling (which would delay loading until a fragment is shown)
+// doesn't interfere. // <1>
+
+(function () {
+```
+1. The header explained loading only.
+
+#### After
+```{.javascript .numberLines startFrom="14" added="17-23" filename="_extensions/stlite/stlite.js:14-25"}
+// `data-stlite-src` is ignored by reveal.js, so its own lazy-loading and
+// fragment handling (which would delay loading until a fragment is shown)
+// doesn't interfere.
+// // <1>
+// iframe-resizer sizes each frame to its app. If `data-stlite-max-height` is
+// set, the frame is capped at that height and the app scrolls inside it, so
+// an app that reports a very tall height while it is still loading can't
+// push the rest of a slide out of place. Each time a slide is shown, its
+// loaded apps are asked to measure themselves again, in case they started
+// while the slide was hidden.
+
+(function () {
+```
+1. The new paragraph gives both reasons for this change in one place, next to the code that implements them.
+:::
+
+::: {.panel-tabset}
+#### Before
+```{.javascript .numberLines startFrom="87" changed="95" filename="_extensions/stlite/stlite.js:87-97@39ea9ff"}
+  window.addEventListener("load", function () {
+    // iframe-resizer normally takes the allowed origin from each iframe's src
+    // when it is set up, but lazy iframes have no src yet, so list it here.
+    var origins = [];
+    frames().forEach(function (f) {
+      var o = new URL(f.getAttribute("data-stlite-src"), location.href).origin;
+      if (origins.indexOf(o) === -1) origins.push(o);
+    });
+    iFrameResize({ minHeight: 140, checkOrigin: origins }, ".stlite"); // <1>
+    setup();
+  });
+```
+1. One call with a selector set up every frame with the same options. That couldn't express a different cap per frame.
+
+#### After
+```{.javascript .numberLines startFrom="103" changed="112" added="111,113-122" filename="_extensions/stlite/stlite.js:103-124"}
+  window.addEventListener("load", function () {
+    // iframe-resizer normally takes the allowed origin from each iframe's src
+    // when it is set up, but lazy iframes have no src yet, so list it here.
+    var origins = [];
+    frames().forEach(function (f) {
+      var o = new URL(f.getAttribute("data-stlite-src"), location.href).origin;
+      if (origins.indexOf(o) === -1) origins.push(o);
+    });
+    frames().forEach(function (f) { // <1>
+      var options = { minHeight: 140, checkOrigin: origins }; // <1>
+      var maxHeight = f.getAttribute("data-stlite-max-height"); // <2>
+      if (maxHeight) { // <2>
+        // Pixels (450 or 450px) are given as a number, so iframe-resizer clamps
+        // the height itself as well as setting CSS max-height. Other units
+        // (60vh, 20em) are passed through as CSS only.
+        options.maxHeight = /^\d+(\.\d+)?(px)?$/.test(maxHeight) ? parseFloat(maxHeight) : maxHeight; // <3>
+        options.scrolling = "auto"; // <4>
+      }
+      iFrameResize(options, f); // <5>
+    });
+    setup();
+  });
+```
+1. One call per frame, each with its own fresh `options` object, instead of one call for all. The shared settings are the same as before.
+2. `getAttribute` returns `null` when the attribute is absent, and `null` is falsy, so frames without a cap get exactly the old options.
+3. For the text input frame, `"150px"` matches, so `maxHeight` is the number `150`; the other two get `450`. A value such as `"60vh"` doesn't match and is passed on as a string. Why the difference matters is in @sec-decisions.
+4. Without this, iframe-resizer's default (`scrolling: false`) hides overflow, so content below the cap would be cut off with no way to reach it. `"auto"` shows a scrollbar only when the app is taller than its frame.
+5. Passing the element rather than a selector sets up just this frame. This replaces the single selector call described in the earlier walkthrough, which is otherwise still accurate about the origin list above.
+:::
+
+### Re-measuring when a slide is shown {#sec-tour-remeasure}
+
+After setup, `sync()` runs whenever the slide changes, to load and unload apps. It now also asks the apps already running on the new slide to measure themselves again.
+
+::: {.panel-tabset}
+#### Before
+```{.javascript .numberLines startFrom="53" changed="55" filename="_extensions/stlite/stlite.js:53-67@39ea9ff"}
+  function sync() {
+    var slides = Reveal.getSlides();
+    var current = slides.indexOf(Reveal.getCurrentSlide()); // <1>
+    lazyFrames().forEach(function (f) {
+      var own = slides.indexOf(f.closest("section"));
+      if (own === -1) {
+        loadFrame(f);
+        return;
+      }
+      var ahead = countAttr(f, "data-stlite-preload-ahead", DEFAULT_PRELOAD_AHEAD);
+      var behind = countAttr(f, "data-stlite-keep-behind", DEFAULT_KEEP_BEHIND);
+      if (current >= own - ahead && current <= own + behind) loadFrame(f);
+      else unloadFrame(f);
+    });
+  }
+```
+1. Only the current slide's index was kept, which is all the load and unload rule needs.
+
+#### After
+```{.javascript .numberLines startFrom="60" changed="70" added="60-66,69,71" filename="_extensions/stlite/stlite.js:60-83"}
+  function remeasure(slide) {
+    if (!slide) return; // <1>
+    slide.querySelectorAll("iframe.stlite[src]").forEach(function (f) { // <2>
+      if (f.iFrameResizer) f.iFrameResizer.resize(); // <3>
+    });
+  }
+
+  function sync() {
+    var slides = Reveal.getSlides();
+    var currentSlide = Reveal.getCurrentSlide(); // <4>
+    var current = slides.indexOf(currentSlide); // <4>
+    remeasure(currentSlide); // <5>
+    lazyFrames().forEach(function (f) {
+      var own = slides.indexOf(f.closest("section"));
+      if (own === -1) {
+        loadFrame(f);
+        return;
+      }
+      var ahead = countAttr(f, "data-stlite-preload-ahead", DEFAULT_PRELOAD_AHEAD);
+      var behind = countAttr(f, "data-stlite-keep-behind", DEFAULT_KEEP_BEHIND);
+      if (current >= own - ahead && current <= own + behind) loadFrame(f);
+      else unloadFrame(f);
+    });
+  }
+```
+1. A guard in case reveal.js has no current slide.
+2. `[src]` selects only frames that are loaded: unloaded ones have no `src` (see the earlier walkthrough), so there is nothing inside them to measure.
+3. `resize()` asks the app's page to measure itself and report its height again (@sec-concepts). The `if` guards against a frame iframe-resizer didn't set up. A frame in the middle of booting may not answer yet, and then it is probably resized when it next reports a change of its own *(inferred)*.
+4. The slide element is kept, not just its index, so it can be passed to `remeasure`.
+5. Arriving on slide 4 with `preload-ahead: 1`, the text input app has been loading since slide 3, possibly while slide 4 was hidden, so its last reported height may be wrong. This asks for a fresh one. The call comes before the loading loop, so apps that this call to `sync()` is only now starting aren't asked; they report their height themselves once they start.
+:::
+
+Housekeeping: `_extensions/stlite/_extension.yml` goes from version 0.2.0 to 0.3.0, and `README.md` documents the option with a per-block example and lists it under "Changes from upstream".
+
+## How the pieces fit together {#sec-fit}
+
+The option crosses the same boundary as the loading options: Lua reads it once at render time and writes it onto each iframe, and the script in the browser reads only the iframe's attributes, never the document's metadata. That is what makes the per-block override possible without changing the script. The earlier walkthrough noted that per-block overrides "would need the Lua filter to read the block's own attributes"; `max-height` is the first option that does.
+
+```{mermaid}
+%%| label: fig-flow
+%%| fig-cap: "How a max-height value reaches the iframe"
+flowchart LR
+  H[Document header] -->|read_config| C[config.max_height]
+  B[Block attribute] -->|code_block| M[max_height]
+  C --> M
+  M -->|written as| A[data-stlite-max-height]
+  A -->|page load| R[iframe-resizer options]
+  R --> F[Frame height capped, app scrolls]
+  S[slidechanged] -->|remeasure| F
+```
+
+The two halves of the change protect against different things. The cap is a ceiling that holds whatever the app reports, while it is loading or afterwards. Re-measuring targets one suspected source of a wrong height, a measurement taken while the slide was hidden, and corrects it as soon as the slide is shown. With no cap set, only re-measuring applies.
+
+The cap interacts with the existing `minHeight: 140`. For a number, iframe-resizer throws an error at setup if the minimum is larger than the maximum (`_extensions/stlite/iframeResizer.min.js:7`), so a pixel cap below 140 would stop that frame from being resized at all *(inferred from the minified source; not tried)*.
+
+## Decisions and alternatives {#sec-decisions}
+
+**A cap, rather than fixing the cause.** A `max-height` parameter on the extension was the proposed fix *(stated)*. Why the frame got so tall wasn't established, and a cap works whatever the cause. Re-measuring was added as a cheap attempt at one likely cause *(stated in the commit message `0f88845`: "in case they started loading while the slide was hidden")*. Whether that cause is the real one is untested (@sec-verification).
+
+**An extension option rather than CSS in the deck.** An author could write `iframe.stlite { max-height: 450px }` in the deck's own stylesheet. That would hide content below the cap, because iframe-resizer sets the frame's overflow to hidden unless `scrolling` is set, and only the extension's own setup call can set that *(code: `_extensions/stlite/iframeResizer.min.js:7`)*. Whether this alternative was weighed isn't recorded.
+
+**One setup call per frame.** iframe-resizer applies one options object per call, so a per-frame cap needs a call per frame *(code, `_extensions/stlite/stlite.js:111-122`)*. The cost is nothing more than a loop.
+
+**Pixels as a number, other units as a string.** The minified iframe-resizer source shows two paths *(observed, `_extensions/stlite/iframeResizer.min.js:7`)*. At setup, `maxHeight` is copied to the frame's CSS `max-height`, adding `px` to a number and using a string as it is. On each resize, it computes `Number(maxHeight)` and clamps the reported height to it. For `"60vh"`, `Number` gives `NaN`, and a comparison with `NaN` is always false, so the clamp is skipped and only CSS applies. That still caps the visible height. Passing pixels as a number gets both: the clamp keeps the height iframe-resizer writes in the frame's style sensible, and CSS backs it up.
+
+**Invalid values are ignored with a warning.** `read_bool` and `read_count` fall back to the default on a bad value; `read_length` returns "no cap", which is the default for a document. For a block, it means the block gets no cap even when the document has one *(code, `_extensions/stlite/stlite.lua:104-108`)*. Why a bad block value doesn't fall back to the document's cap isn't recorded.
+
+## Verification {#sec-verification}
+
+There are no automated tests in this repository. These checks were run by hand:
+
+- **Rendering:** `quarto render example-revealjs.qmd` gave the radio and slider iframes `data-stlite-max-height="450px"` and the text input iframe `data-stlite-max-height="150px"`, alongside the existing loading attributes *(observed)*. The render log had no warnings.
+- **Syntax:** `node --check _extensions/stlite/stlite.js` passed *(observed)*.
+
+Gaps, all untested:
+
+- **Nothing was checked in a browser.** That includes whether the cap holds, whether a capped app scrolls, and whether re-measuring does anything useful.
+- **The original problem.** Whether the slide that prompted this change now stays in place when jumped to hasn't been checked, either with a cap or with re-measuring alone.
+- **Other values:** `none`, a bare number such as `450`, a non-pixel unit such as `60vh`, a percentage, and an invalid value with its warning.
+- **The lazy: false branch**, where the attribute is written next to `src`.
+
+## Limitations and knock-on effects {#sec-limitations}
+
+- **A capped app scrolls inside the slide.** For an app taller than its cap, part of the app is out of sight until the presenter scrolls inside the frame. Choose the cap per deck, and per block for tall apps.
+- **Percentages probably have no effect.** `read_length` accepts `50%`, but a percentage `max-height` is worked out against the height of the frame's container, which in a slide is usually not set, and then the cap is ignored *(inferred from how CSS resolves percentage heights)*.
+- **Loose unit check.** Any letters after the number pass the Lua check, so `450pz` reaches the browser, which ignores the invalid CSS but still gets `scrolling: "auto"`; iframe-resizer's clamp is skipped too. The frame is then uncapped.
+- **A pixel cap below 140 breaks resizing for that frame**, because it is below the fixed minimum (@sec-fit).
+- **Re-measuring runs only on slide changes,** and only for the current slide. A fragment being revealed doesn't trigger it. Neither do print, scroll view or non-reveal pages, which never call `sync()`.
+- **Frames are still set up only once, on page load.** That is unchanged, but the cap is read only then too, so changing the attribute later has no effect.
+- **Decks need the new copy.** A deck holding a copy of 0.2.0 doesn't get the option until `_extensions/stlite` is replaced there.
+
+## Check your understanding {#sec-quiz}
+
+**1. The deck header sets `max-height: 450px`, and one block is written ```` ```{.stlite-python max-height="none"} ````. What attribute does that block's iframe get, and how tall can its frame grow?**
+
+::: {.callout-note collapse="true" title="Answer"}
+No `data-stlite-max-height` at all: `read_length` returns `nil` for `none`, which replaces the document's `"450px"`, so nothing is written. The script then sets no `maxHeight`, and the frame grows to fit the app, as before this change. See @sec-tour-read and @sec-tour-attr.
+:::
+
+**2. A block sets `max-height="60vh"`. What does the script pass to iframe-resizer, and what does the capping?**
+
+::: {.callout-note collapse="true" title="Answer"}
+The string `"60vh"`, because it doesn't match the pixel pattern, plus `scrolling: "auto"`. iframe-resizer sets it as the frame's CSS `max-height`, and CSS does the capping; iframe-resizer's own clamp is skipped because `Number("60vh")` is `NaN`. See @sec-tour-setup and @sec-decisions.
+:::
+
+**3. With the deck header at `max-height: 450px`, an author mistypes a block's attribute as `max-height="tall"`. What happens at render time and in the browser?**
+
+::: {.callout-note collapse="true" title="Answer"}
+The render log shows the `[stlite]` warning that `tall` was ignored, and that block's iframe gets no `data-stlite-max-height`, so it has no cap at all. It doesn't fall back to the deck's 450px, because the block's value replaces the document's before it is checked. See @sec-tour-attr.
+:::
+
+## Worth remembering {#sec-remember}
+
+- **A block's options replace the document's, not merge with them.** `none` or an invalid block value means no cap for that block, whatever the document says.
+- **The script reads only iframe attributes.** A new per-block option needs a reader in Lua and an attribute in `code_block`; `stlite.js` needs a change only if the browser has to do something new with it.
+- **iframe-resizer is configured per frame now.** A new iframe-resizer option goes in the `options` object inside the loop, `_extensions/stlite/stlite.js:111-122`, not in a single call.
+- **Re-measuring lives in `sync()`.** Anything else that should happen when a slide is shown belongs there too.
+
+## Useful elsewhere {#sec-useful-elsewhere}
+
+- **Gotcha: iframe-resizer 4.3 `maxHeight` as a number or a string.** A number is enforced by iframe-resizer itself and also set as CSS; a CSS string such as `60vh` is only set as CSS, because its range check compares against `Number("60vh")`, which is `NaN` *(observed in the bundled 4.3.5 source)*. Pass pixels as a number to get both (@sec-tour-setup).
+- **Gotcha: iframe-resizer 4.3 hides overflow by default.** With the default `scrolling: false`, the iframe gets `overflow: hidden`, so a height cap alone cuts content off with no way to scroll to it; set `scrolling: "auto"` with any cap *(observed in the bundled source)* (@sec-tour-setup).
+- **Gotcha: reveal.js 5.1 fragments keep their space.** An unrevealed fragment is hidden with `opacity: 0` and `visibility: hidden`, so it still takes up room, and anything inside it that grows moves the visible content *(observed in the bundled `reveal.css`)*. Cap or reserve the height of anything inside a fragment whose size you don't control (@sec-problem).
+
+## Scope and provenance {#sec-scope}
+
+- **Range:** `39ea9ff..0f88845` on branch `main`: one commit. It is not on `origin` yet, so there is no pull request and no CI result, and the references here are not linked to GitHub.
+- **Files covered:**
+  - Toured in full: `_extensions/stlite/stlite.lua`, `_extensions/stlite/stlite.js` and `example-revealjs.qmd`.
+  - Housekeeping only: `_extensions/stlite/_extension.yml` and `README.md`.
+- **Not toured:** `README.md` (documentation, housekeeping) and `_extensions/stlite/_extension.yml` (version bump).
+- **Not from this session:** none. The whole commit was made by this change.
+- **Context:** the problem was seen in a downstream teaching deck that holds a copy of this extension. That deck isn't part of this repository.
