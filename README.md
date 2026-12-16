@@ -96,10 +96,11 @@ A value the extension can't read is reported as a warning when you render, and i
 
 ## Changes from upstream
 
-Version 0.3.1 differs from [whitphx/quarto-stlite](https://github.com/whitphx/quarto-stlite) 0.1.0 as follows:
+Version 0.3.2 differs from [whitphx/quarto-stlite](https://github.com/whitphx/quarto-stlite) 0.1.0 as follows:
 
 - The iframe URL is written to `data-stlite-src` instead of `src`, and `stlite.js` loads and unloads apps as described above. Upstream loads every app on page load, and in speaker view each preview copy of the deck loads them all again.
 - The `stlite` options above.
 - iframe-resizer is told the allowed origin (`https://share.stlite.net`) up front, because lazy iframes have no `src` when it is set up.
 - The `max-height` option and per-block attribute (0.3.0).
 - In reveal.js, the apps on a slide are asked to re-measure their height each time the slide is shown, in case they started while it was hidden (0.3.0).
+- App code is read from the pipe to Python as UTF-8, so non-ASCII characters (emoji, £, en dashes) come through intact on Windows, where Python would otherwise use the system codepage (0.3.2).

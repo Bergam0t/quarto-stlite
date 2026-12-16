@@ -97,7 +97,11 @@ end
 
 local function code_block(el)
   if el.attr and el.attr.classes:find_if(function (c) return string.match(c, "{?stlite%-python}?") end) then
-      local encoded_code = pandoc.pipe("python", {"-c", "import sys; import urllib.parse; print(urllib.parse.quote(sys.stdin.read()))"}, el.text)
+      -- Pandoc sends the code as UTF-8, but Python reads a piped stdin in the
+      -- system encoding (cp1252 on most Windows machines), which garbles emoji
+      -- and other non-ASCII characters. Read the raw bytes and decode them as
+      -- UTF-8 instead.
+      local encoded_code = pandoc.pipe("python", {"-c", "import sys; import urllib.parse; print(urllib.parse.quote(sys.stdin.buffer.read().decode('utf-8')))"}, el.text)
       -- Drop the newline print() adds, so it doesn't end up inside the URL.
       encoded_code = encoded_code:gsub("%s+$", "")
 
